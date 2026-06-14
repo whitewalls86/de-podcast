@@ -103,8 +103,14 @@ async def rank(
             )
 
     ranked.sort(key=lambda a: a["score"], reverse=True)
+    passed = len(ranked)
     ranked = ranked[:10]
-    logger.info("rank(): %d/%d articles scored >= 0.5", len(ranked), len(articles))
+    logger.info(
+        "rank(): %d/%d articles scored >= 0.5 (returning top %d)",
+        passed,
+        len(articles),
+        len(ranked),
+    )
     for a in ranked:
         logger.debug("  %.2f [%s] %s", a["score"], a["source"], a["title"][:70])
     return ranked

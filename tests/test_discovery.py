@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from pipeline.discovery import discover
+from pipeline.discovery import _CUTOFF_HOURS, discover
 
 NOW = datetime.now(tz=UTC)
 RECENT = NOW - timedelta(hours=10)
@@ -177,7 +177,7 @@ async def test_hn_query_reaches_request_params(tmp_path):
     assert captured_params.get("query") == "world news"
 
 
-async def test_hn_sends_numeric_filter_for_recent_stories(tmp_path):
+async def test_hn_sends_numeric_filter_for_cutoff_window(tmp_path):
     p = write_sources(tmp_path, [HN_SOURCE])
     captured_params: dict = {}
 
@@ -201,7 +201,7 @@ async def test_hn_sends_numeric_filter_for_recent_stories(tmp_path):
     filt = captured_params["numericFilters"]
     assert filt.startswith("created_at_i>")
     cutoff_ts = int(filt.split(">")[1])
-    expected_ts = int((NOW - timedelta(hours=48)).timestamp())
+    expected_ts = int((NOW - timedelta(hours=_CUTOFF_HOURS)).timestamp())
     assert abs(cutoff_ts - expected_ts) < 5
 
 
