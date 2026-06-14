@@ -236,7 +236,7 @@ async def test_filters_articles_older_than_cutoff(tmp_path):
     assert articles[0]["title"] == "Recent"
 
 
-async def test_article_exactly_at_cutoff_boundary_is_included(tmp_path):
+async def test_article_inside_cutoff_window_is_included(tmp_path):
     p = write_sources(tmp_path, [RSS_SOURCE])
     just_inside = NOW - timedelta(hours=_CUTOFF_HOURS - 1)
     with patch("pipeline.discovery.httpx.AsyncClient", return_value=mock_rss_client()):
