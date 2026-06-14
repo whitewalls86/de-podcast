@@ -1,5 +1,4 @@
 import logging
-import logging.config
 from html import escape
 from pathlib import Path
 
@@ -11,7 +10,12 @@ from pipeline.auth import get_auth_status, refresh_auth, start_reauth
 from pipeline.feedback import DEFAULT_FEEDBACK, record_vote
 from pipeline.pipeline import run_pipeline
 
-logging.getLogger("pipeline").setLevel(logging.INFO)
+_pipeline_logger = logging.getLogger("pipeline")
+_pipeline_logger.setLevel(logging.INFO)
+if not _pipeline_logger.handlers:
+    _h = logging.StreamHandler()
+    _h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+    _pipeline_logger.addHandler(_h)
 
 logger = logging.getLogger(__name__)
 
