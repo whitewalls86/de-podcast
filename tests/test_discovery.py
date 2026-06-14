@@ -8,7 +8,7 @@ from pipeline.discovery import _CUTOFF_HOURS, discover
 
 NOW = datetime.now(tz=UTC)
 RECENT = NOW - timedelta(hours=10)
-OLD = NOW - timedelta(hours=72)
+OLD = NOW - timedelta(hours=_CUTOFF_HOURS + 1)
 
 RSS_SOURCE = {"name": "Test RSS", "url": "http://example.com/feed", "type": "rss", "active": True}
 HN_SOURCE = {
@@ -220,10 +220,10 @@ async def test_rss_client_follows_redirects(tmp_path):
     assert captured_kwargs.get("follow_redirects") is True
 
 
-# --- 48h filter ---
+# --- cutoff filter ---
 
 
-async def test_filters_articles_older_than_48h(tmp_path):
+async def test_filters_articles_older_than_cutoff(tmp_path):
     p = write_sources(tmp_path, [RSS_SOURCE])
     entries = [
         rss_entry("Recent", "http://ex.com/new", RECENT),
@@ -238,7 +238,7 @@ async def test_filters_articles_older_than_48h(tmp_path):
 
 async def test_article_exactly_at_cutoff_boundary_is_included(tmp_path):
     p = write_sources(tmp_path, [RSS_SOURCE])
-    just_inside = NOW - timedelta(hours=47, minutes=59)
+    just_inside = NOW - timedelta(hours=_CUTOFF_HOURS - 1)
     with patch("pipeline.discovery.httpx.AsyncClient", return_value=mock_rss_client()):
         with patch(
             "pipeline.discovery.feedparser.parse",
