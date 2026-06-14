@@ -4,11 +4,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from pipeline.discovery import discover
+from pipeline.discovery import _CUTOFF_HOURS, discover
 
 NOW = datetime.now(tz=UTC)
 RECENT = NOW - timedelta(hours=10)
-OLD = NOW - timedelta(hours=72)
+OLD = NOW - timedelta(hours=_CUTOFF_HOURS + 1)
 
 RSS_SOURCE = {"name": "Test RSS", "url": "http://example.com/feed", "type": "rss", "active": True}
 HN_SOURCE = {
@@ -177,7 +177,7 @@ async def test_hn_query_reaches_request_params(tmp_path):
     assert captured_params.get("query") == "world news"
 
 
-async def test_hn_sends_numeric_filter_for_recent_stories(tmp_path):
+async def test_hn_sends_numeric_filter_for_cutoff_window(tmp_path):
     p = write_sources(tmp_path, [HN_SOURCE])
     captured_params: dict = {}
 
@@ -201,7 +201,7 @@ async def test_hn_sends_numeric_filter_for_recent_stories(tmp_path):
     filt = captured_params["numericFilters"]
     assert filt.startswith("created_at_i>")
     cutoff_ts = int(filt.split(">")[1])
-    expected_ts = int((NOW - timedelta(hours=48)).timestamp())
+    expected_ts = int((NOW - timedelta(hours=_CUTOFF_HOURS)).timestamp())
     assert abs(cutoff_ts - expected_ts) < 5
 
 
@@ -220,10 +220,10 @@ async def test_rss_client_follows_redirects(tmp_path):
     assert captured_kwargs.get("follow_redirects") is True
 
 
-# --- 48h filter ---
+# --- cutoff filter ---
 
 
-async def test_filters_articles_older_than_48h(tmp_path):
+async def test_filters_articles_older_than_cutoff(tmp_path):
     p = write_sources(tmp_path, [RSS_SOURCE])
     entries = [
         rss_entry("Recent", "http://ex.com/new", RECENT),
@@ -236,9 +236,9 @@ async def test_filters_articles_older_than_48h(tmp_path):
     assert articles[0]["title"] == "Recent"
 
 
-async def test_article_exactly_at_cutoff_boundary_is_included(tmp_path):
+async def test_article_inside_cutoff_window_is_included(tmp_path):
     p = write_sources(tmp_path, [RSS_SOURCE])
-    just_inside = NOW - timedelta(hours=47, minutes=59)
+    just_inside = NOW - timedelta(hours=_CUTOFF_HOURS - 1)
     with patch("pipeline.discovery.httpx.AsyncClient", return_value=mock_rss_client()):
         with patch(
             "pipeline.discovery.feedparser.parse",

@@ -2,7 +2,7 @@
 
 ## Overview
 
-An automated pipeline that discovers the most interesting data engineering articles published in the last 24–48 hours, groups them into two thematic batches, generates a NotebookLM audio overview for each batch, and delivers two MP3 episodes to a private RSS feed accessible over Tailscale.
+An automated pipeline that discovers the most interesting data engineering articles published in the last 72 hours, groups them into two thematic batches, generates a NotebookLM audio overview for each batch, and delivers two MP3 episodes to a private RSS feed accessible over Tailscale.
 
 **Goal:** Wake up to two fresh, listenable DE podcast episodes synced to your phone every morning. Zero manual effort after initial setup.
 
@@ -178,7 +178,7 @@ After collecting articles, `discover()` loads `data/blocked_domains.json` (if it
 
 **Output:** List of article dicts: `{title, url, source, published_at, snippet}`
 
-**Dedup:** URL-based dedup across sources. Filter out anything older than 48 hours.
+**Dedup:** URL-based dedup across sources. Filter out anything older than 72 hours.
 
 ---
 
@@ -682,7 +682,7 @@ USE_DEV_CLIENT=true python scripts/test_pipeline.py
 
 ## Cross-Run Deduplication
 
-Discovery uses a rolling 48-hour window, so an article published at 9am Monday is a candidate on both the Monday and Tuesday runs. Without cross-run state, a high-scoring article can appear in two consecutive podcasts.
+Discovery uses a rolling 72-hour window, so an article published at 9am Monday is a candidate on the Monday, Tuesday, and Wednesday runs. Without cross-run state, a high-scoring article can appear in two consecutive podcasts.
 
 **Mechanism:** a `data/seen_urls.json` file (Docker volume, persisted across runs) tracks every URL that made it into a final podcast. At the start of each run, `discover()` filters out any URL already in that file. URLs are written per successfully generated batch — if a batch's episode is produced, its URLs are marked seen; if a batch fails, its URLs are left out of `seen_urls.json` so they remain candidates for the next run rather than being silently dropped.
 

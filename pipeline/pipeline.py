@@ -153,12 +153,25 @@ async def run_pipeline(
 
     articles = await discover(sources_path, hn_query=topic["hn_query"])
     # Seen-filter: pinned URLs bypass the seen filter (they are force-added)
+    pre_seen = len(articles)
     articles = [a for a in articles if a["url"] not in seen_urls and a["url"] not in pinned_urls]
+    logger.info(
+        "pipeline: %d articles after discover(), %d after seen-filter (%d already seen)",
+        pre_seen,
+        len(articles),
+        pre_seen - len(articles),
+    )
 
     ranked = await rank(articles, feedback_path=feedback_path, topic=topic)
 
     # Pinned entries skip scoring; merge them in, pinned first, then cap at 10
     candidates = _merge_pinned(pinned_articles, ranked)
+    logger.info(
+        "pipeline: %d pinned + %d ranked = %d candidates for clustering",
+        len(pinned_articles),
+        len(ranked),
+        len(candidates),
+    )
 
     if len(candidates) < 2:
         # A single pinned URL with no other articles still can't form 2 batches — noop is correct.
@@ -188,6 +201,7 @@ async def run_pipeline(
     seen_to_add: set[str] = set()
     for batch_key, batch in clusters.items():
         try:
+            logger.info("Generating episode %r (%d urls)", batch["title"], len(batch["urls"]))
             mp3_path, consumed_urls = await generate_fn(
                 batch_key, batch["title"], batch["urls"], topic
             )

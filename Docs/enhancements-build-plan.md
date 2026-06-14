@@ -172,7 +172,7 @@ visible/editable rather than relying on the in-code default fallback.
 ## Enhancement 1 — Pin a URL to the next run (build second)
 
 **Goal:** Force-add a specific URL to the next pipeline run, auto-scored 1.0, bypassing
-the 48h recency and seen-URL filters, but still passed through `cluster()` so it lands
+the 72h recency and seen-URL filters, but still passed through `cluster()` so it lands
 in a thematic batch.
 
 ### Where it fits in the flow
