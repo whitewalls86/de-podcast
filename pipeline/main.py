@@ -1,4 +1,5 @@
 import logging
+import logging.config
 from html import escape
 from pathlib import Path
 
@@ -9,6 +10,8 @@ from pipeline.admin import router as admin_router
 from pipeline.auth import get_auth_status, refresh_auth, start_reauth
 from pipeline.feedback import DEFAULT_FEEDBACK, record_vote
 from pipeline.pipeline import run_pipeline
+
+logging.getLogger("pipeline").setLevel(logging.INFO)
 
 logger = logging.getLogger(__name__)
 

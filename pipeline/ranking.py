@@ -1,4 +1,5 @@
 import json
+import logging
 from pathlib import Path
 
 from pipeline.dev_client import get_anthropic_client
@@ -6,6 +7,7 @@ from pipeline.feedback import DEFAULT_FEEDBACK, build_few_shot_context
 from pipeline.topic import DEFAULT_TOPIC
 
 _MODEL = "claude-haiku-4-5-20251001"
+logger = logging.getLogger(__name__)
 
 _SYSTEM_TAIL = """\
 
@@ -101,4 +103,8 @@ async def rank(
             )
 
     ranked.sort(key=lambda a: a["score"], reverse=True)
-    return ranked[:10]
+    ranked = ranked[:10]
+    logger.info("rank(): %d/%d articles scored >= 0.5", len(ranked), len(articles))
+    for a in ranked:
+        logger.debug("  %.2f [%s] %s", a["score"], a["source"], a["title"][:70])
+    return ranked

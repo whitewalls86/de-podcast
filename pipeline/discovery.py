@@ -13,12 +13,13 @@ from dateutil import parser as dateutil_parser
 _HN_BASE_PARAMS = {"tags": "story", "hitsPerPage": "30"}
 _RSS_TIMEOUT = 15
 _SNIPPET_MAX = 300
+_CUTOFF_HOURS = 72
 
 logger = logging.getLogger(__name__)
 
 
 def _cutoff() -> datetime:
-    return datetime.now(tz=UTC) - timedelta(hours=48)
+    return datetime.now(tz=UTC) - timedelta(hours=_CUTOFF_HOURS)
 
 
 def _to_utc(dt: datetime) -> datetime:
@@ -141,15 +142,28 @@ async def discover(
 
     cutoff = _cutoff()
     seen: dict[str, dict] = {}
-    for result in results_per_source:
+    for source, result in zip(active, results_per_source):
         if isinstance(result, Exception):
+            logger.warning(
+                "Source %r failed: %s: %s", source["name"], type(result).__name__, result
+            )
             continue
+        fresh = [a for a in result if a["published_at"] >= cutoff]
+        logger.info(
+            "Source %r: %d raw, %d within %dh window",
+            source["name"],
+            len(result),
+            len(fresh),
+            _CUTOFF_HOURS,
+        )
         for article in result:
             url = article["url"]
             if url not in seen and article["published_at"] >= cutoff:
                 seen[url] = article
 
+    total = len(seen)
     if not blocked:
+        logger.info("discover(): %d unique articles after dedup", total)
         return list(seen.values())
 
     def _is_blocked(url: str) -> bool:
@@ -158,4 +172,13 @@ async def discover(
             return False
         return any(domain == b or domain.endswith("." + b) for b in blocked)
 
-    return [a for a in seen.values() if not _is_blocked(a["url"])]
+    result_list = [a for a in seen.values() if not _is_blocked(a["url"])]
+    if len(result_list) < total:
+        logger.info(
+            "discover(): %d unique articles after dedup (%d blocked)",
+            len(result_list),
+            total - len(result_list),
+        )
+    else:
+        logger.info("discover(): %d unique articles after dedup", total)
+    return result_list
