@@ -1,7 +1,9 @@
 import json
+import os
 from collections import Counter
 from pathlib import Path
 
+import httpx
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
@@ -135,6 +137,35 @@ async def save_topic_route(
             status_code=422,
         )
     return RedirectResponse(url="/admin/topic", status_code=303)
+
+
+@router.get("/episodes", response_class=HTMLResponse)
+async def episodes_page(request: Request):
+    feed_url = os.environ.get("FEED_URL")
+    episodes: list[dict] = []
+    error = None
+    if not feed_url:
+        error = "FEED_URL is not configured — cannot reach the feed service."
+    else:
+        feed_token = os.environ.get("FEED_TOKEN", "")
+        try:
+            async with httpx.AsyncClient() as client:
+                resp = await client.get(
+                    f"{feed_url}/episodes",
+                    headers={"Authorization": f"Bearer {feed_token}"},
+                )
+                resp.raise_for_status()
+                episodes = resp.json()
+        except httpx.HTTPError as exc:
+            error = f"Could not reach feed service: {exc}"
+
+    for ep in episodes:
+        src = ep.get("sources")
+        ep["sources"] = src if isinstance(src, list) else []
+
+    return templates.TemplateResponse(
+        request, "episodes.html", {"episodes": list(reversed(episodes)), "error": error}
+    )
 
 
 @router.get("/feedback", response_class=HTMLResponse)

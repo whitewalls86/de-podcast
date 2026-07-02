@@ -1,5 +1,6 @@
 import json
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -339,3 +340,64 @@ def test_duplicate_pinned_url_is_noop(client, admin_paths):
 
     entries = json.loads((admin_paths / "pinned.json").read_text())
     assert len(entries) == 1
+
+
+# --- episodes page ---
+
+from unittest.mock import AsyncMock, MagicMock, patch  # noqa: E402
+
+
+def test_episodes_page_no_feed_url_shows_error(client, monkeypatch):
+    monkeypatch.delenv("FEED_URL", raising=False)
+    r = client.get("/admin/episodes")
+    assert r.status_code == 200
+    assert "FEED_URL is not configured" in r.text
+
+
+def test_episodes_page_renders_sources_when_feed_reachable(client, monkeypatch):
+    monkeypatch.setenv("FEED_URL", "http://feed:8000")
+    resp = MagicMock(status_code=200)
+    resp.json.return_value = [
+        {"title": "Ep One", "pub_date": "2026-06-10T06:00:00", "sources": ["http://a.com"]}
+    ]
+    resp.raise_for_status = MagicMock()
+    cm = AsyncMock()
+    cm.__aenter__.return_value.get = AsyncMock(return_value=resp)
+
+    with patch("pipeline.admin.router.httpx.AsyncClient", return_value=cm):
+        r = client.get("/admin/episodes")
+
+    assert r.status_code == 200
+    assert "Ep One" in r.text
+    assert "http://a.com" in r.text
+
+
+def test_episodes_page_feed_unreachable_shows_error(client, monkeypatch):
+    monkeypatch.setenv("FEED_URL", "http://feed:8000")
+    cm = AsyncMock()
+    cm.__aenter__.return_value.get = AsyncMock(side_effect=httpx.ConnectError("refused"))
+
+    with patch("pipeline.admin.router.httpx.AsyncClient", return_value=cm):
+        r = client.get("/admin/episodes")
+
+    assert r.status_code == 200
+    assert "Could not reach feed service" in r.text
+
+
+def test_episodes_page_normalizes_missing_null_nonlist_sources(client, monkeypatch):
+    monkeypatch.setenv("FEED_URL", "http://feed:8000")
+    resp = MagicMock(status_code=200)
+    resp.json.return_value = [
+        {"title": "No Sources Key", "pub_date": "2026-06-10T06:00:00"},
+        {"title": "Null Sources", "pub_date": "2026-06-10T06:00:00", "sources": None},
+        {"title": "Non-list Sources", "pub_date": "2026-06-10T06:00:00", "sources": "oops"},
+    ]
+    resp.raise_for_status = MagicMock()
+    cm = AsyncMock()
+    cm.__aenter__.return_value.get = AsyncMock(return_value=resp)
+
+    with patch("pipeline.admin.router.httpx.AsyncClient", return_value=cm):
+        r = client.get("/admin/episodes")
+
+    assert r.status_code == 200
+    assert "none" in r.text.lower()
