@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Episodes — Pipeline Admin{% endblock %}
+{% block content %}
+<h1>Episodes</h1>
+
+{% if error %}
+<p style="color:#721c24">{{ error }}</p>
+{% else %}
+<table>
+  <thead>
+    <tr>
+      <th>Title</th><th>Pub Date</th><th>Sources</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for ep in episodes %}
+    <tr>
+      <td>{{ ep.title }}</td>
+      <td>{{ ep.pub_date }}</td>
+      <td>
+        {% if ep.sources %}
+        <details>
+          <summary>{{ ep.sources | length }} source{{ "s" if ep.sources | length != 1 else "" }}</summary>
+          <ul>
+            {% for url in ep.sources %}
+            <li><a href="{{ url }}" target="_blank">{{ url }}</a></li>
+            {% endfor %}
+          </ul>
+        </details>
+        {% else %}
+        none
+        {% endif %}
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="3">No episodes yet.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

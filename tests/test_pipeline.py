@@ -57,6 +57,34 @@ async def test_result_shape(tmp_path):
     assert result["batches"][0]["mp3"] == "data/batch_a.mp3"
 
 
+async def test_batches_include_consumed_sources(tmp_path):
+    sources = tmp_path / "sources.json"
+    sources.write_text("[]")
+    seen = tmp_path / "seen_urls.json"
+
+    with _patch_stages():
+        result = await run_pipeline(
+            sources_path=sources, seen_path=seen, generate_fn=_fake_generate
+        )
+
+    assert result["batches"][0]["sources"] == _CLUSTERS["batch_a"]["urls"]
+    assert result["batches"][1]["sources"] == _CLUSTERS["batch_b"]["urls"]
+
+
+async def test_post_to_feed_called_with_consumed_sources(tmp_path):
+    sources = tmp_path / "sources.json"
+    sources.write_text("[]")
+    seen = tmp_path / "seen_urls.json"
+
+    post_mock = AsyncMock()
+    with _patch_stages(), patch("pipeline.pipeline._post_to_feed", new=post_mock):
+        await run_pipeline(sources_path=sources, seen_path=seen, generate_fn=_fake_generate)
+
+    by_title = {c.kwargs["title"]: c.kwargs["sources"] for c in post_mock.await_args_list}
+    assert by_title["Streaming"] == _CLUSTERS["batch_a"]["urls"]
+    assert by_title["Batch"] == _CLUSTERS["batch_b"]["urls"]
+
+
 async def test_dedup_filters_seen_urls(tmp_path):
     sources = tmp_path / "sources.json"
     sources.write_text("[]")
@@ -242,6 +270,7 @@ async def test_post_to_feed_sends_correct_multipart_fields(tmp_path, monkeypatch
             title="Streaming Pipelines",
             episode_id="streaming-pipelines-2026-06-10",
             topic_tags=["streaming", "kafka"],
+            sources=["http://example.com/a", "http://example.com/b"],
         )
 
     inner_client = cm.__aenter__.return_value
@@ -252,6 +281,7 @@ async def test_post_to_feed_sends_correct_multipart_fields(tmp_path, monkeypatch
     assert data["episode_id"] == "streaming-pipelines-2026-06-10"
     assert data["tags"] == "streaming,kafka"
     assert data["description"] == ""
+    assert json.loads(data["sources"]) == ["http://example.com/a", "http://example.com/b"]
     assert "file" in call.kwargs["files"]
     assert call.kwargs["headers"]["Authorization"] == "Bearer secret"
 

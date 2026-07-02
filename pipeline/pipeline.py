@@ -32,6 +32,7 @@ async def _post_to_feed(
     title: str,
     episode_id: str,
     topic_tags: list[str],
+    sources: list[str],
 ) -> None:
     """POST a generated episode to the feed service as multipart form data.
 
@@ -54,6 +55,7 @@ async def _post_to_feed(
             "episode_id": episode_id,
             "tags": ",".join(topic_tags),
             "description": "",
+            "sources": json.dumps(sources),
         }
         headers = {"Authorization": f"Bearer {feed_token}"}
         async with httpx.AsyncClient() as client:
@@ -206,14 +208,29 @@ async def run_pipeline(
                 batch_key, batch["title"], batch["urls"], topic
             )
             episode_id = f"{_slugify(batch['title'])}-{today_utc}"
+            logger.info(
+                "Episode %s consumed %d/%d urls: %s",
+                episode_id,
+                len(consumed_urls),
+                len(batch["urls"]),
+                consumed_urls,
+            )
             batch_tags = sorted({t for url in consumed_urls for t in url_tags.get(url, [])})
             await _post_to_feed(
                 mp3_path=mp3_path,
                 title=batch["title"],
                 episode_id=episode_id,
                 topic_tags=batch_tags,
+                sources=consumed_urls,
             )
-            batches.append({"title": batch["title"], "mp3": mp3_path, "episode_id": episode_id})
+            batches.append(
+                {
+                    "title": batch["title"],
+                    "mp3": mp3_path,
+                    "episode_id": episode_id,
+                    "sources": consumed_urls,
+                }
+            )
             seen_to_add.update(consumed_urls)
         except Exception:
             logger.exception(

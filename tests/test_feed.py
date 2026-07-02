@@ -403,3 +403,98 @@ def test_post_episode_without_episode_id_leaves_description_unchanged():
     assert r.status_code == 200
     episodes = json.loads(feed_module.EPISODES_JSON.read_text())
     assert episodes[0]["description"] == "Original description"
+
+
+# --- sources ---
+
+
+def test_post_episode_with_sources_round_trips():
+    r = client.post(
+        "/episodes",
+        headers=AUTH,
+        data={
+            "title": "With Sources",
+            "pub_date": "2026-06-10T06:00:00",
+            "sources": json.dumps(["http://a.com", "http://b.com"]),
+        },
+        files={"file": ("ep.mp3", io.BytesIO(b"x"), "audio/mpeg")},
+    )
+    assert r.status_code == 200
+    episodes = json.loads(feed_module.EPISODES_JSON.read_text())
+    assert episodes[0]["sources"] == ["http://a.com", "http://b.com"]
+
+
+def test_post_episode_without_sources_defaults_to_empty_list():
+    r = post_episode()
+    assert r.status_code == 200
+    episodes = json.loads(feed_module.EPISODES_JSON.read_text())
+    assert episodes[0]["sources"] == []
+
+
+def test_post_episode_malformed_sources_json_returns_422():
+    r = client.post(
+        "/episodes",
+        headers=AUTH,
+        data={
+            "title": "Bad Sources",
+            "pub_date": "2026-06-10T06:00:00",
+            "sources": "not-json",
+        },
+        files={"file": ("ep.mp3", io.BytesIO(b"x"), "audio/mpeg")},
+    )
+    assert r.status_code == 422
+
+
+@pytest.mark.parametrize("bad_sources", ['{"x": 1}', "123", '["ok", 7]'])
+def test_post_episode_sources_not_list_of_str_returns_422(bad_sources):
+    r = client.post(
+        "/episodes",
+        headers=AUTH,
+        data={
+            "title": "Bad Sources",
+            "pub_date": "2026-06-10T06:00:00",
+            "sources": bad_sources,
+        },
+        files={"file": ("ep.mp3", io.BytesIO(b"x"), "audio/mpeg")},
+    )
+    assert r.status_code == 422
+
+
+# --- GET /episodes ---
+
+
+def test_get_episodes_no_auth():
+    r = client.get("/episodes")
+    assert r.status_code == 403
+
+
+def test_get_episodes_wrong_token():
+    r = client.get("/episodes", headers={"Authorization": "Bearer wrong"})
+    assert r.status_code == 401
+
+
+def test_get_episodes_returns_stored_entries():
+    post_episode(title="Ep One", filename="one.mp3")
+    r = client.get("/episodes", headers=AUTH)
+    assert r.status_code == 200
+    body = r.json()
+    assert len(body) == 1
+    assert body[0]["title"] == "Ep One"
+
+
+def test_get_episodes_entry_without_sources_key_does_not_break(tmp_path, monkeypatch):
+    monkeypatch.setattr(feed_module, "EPISODES_DIR", tmp_path)
+    monkeypatch.setattr(feed_module, "EPISODES_JSON", tmp_path / "episodes.json")
+    monkeypatch.setattr(feed_module, "FEED_XML", tmp_path / "feed.xml")
+    legacy_entry = {
+        "filename": "legacy.mp3",
+        "title": "Legacy Episode",
+        "description": "",
+        "pub_date": "2026-06-01T00:00:00",
+        "url": "http://x/legacy.mp3",
+        "size": 1,
+    }
+    (tmp_path / "episodes.json").write_text(json.dumps([legacy_entry]))
+    r = client.get("/episodes", headers=AUTH)
+    assert r.status_code == 200
+    assert "sources" not in r.json()[0]

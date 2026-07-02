@@ -102,6 +102,7 @@ def add_episode(
     pub_date: str = Form(...),
     episode_id: str = Form(""),
     tags: str = Form(""),
+    sources: str = Form(""),
 ) -> dict:
     try:
         pub_dt = datetime.fromisoformat(pub_date)
@@ -109,6 +110,13 @@ def add_episode(
         raise HTTPException(status_code=422, detail="Invalid pub_date — expected ISO 8601")
     if pub_dt.tzinfo is None:
         pub_dt = pub_dt.replace(tzinfo=UTC)
+
+    try:
+        parsed_sources = json.loads(sources) if sources else []
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=422, detail="Invalid sources — expected JSON list[str]")
+    if not isinstance(parsed_sources, list) or not all(isinstance(x, str) for x in parsed_sources):
+        raise HTTPException(status_code=422, detail="Invalid sources — expected JSON list[str]")
 
     if episode_id:
         vote_title = quote(title, safe="")
@@ -138,6 +146,7 @@ def add_episode(
         "pub_date": pub_date,
         "url": url,
         "size": size,
+        "sources": parsed_sources,
     }
 
     episodes = load_episodes()
@@ -162,6 +171,11 @@ def add_episode(
     regenerate_feed(episodes)
 
     return {"status": "ok", "url": url}
+
+
+@app.get("/episodes", dependencies=[Depends(verify_token)])
+def list_episodes() -> list[dict]:
+    return load_episodes()
 
 
 @app.get("/feed.xml")
