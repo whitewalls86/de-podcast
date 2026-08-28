@@ -8,6 +8,7 @@ import pytest
 from pipeline.notebooklm_gen import (
     ArtifactInProgressTimeoutError,
     NoSourcesAddedError,
+    _markdown_path,
     generate_episode,
 )
 
@@ -29,6 +30,7 @@ def _make_client():
     client = MagicMock()
     client.notebooks.create = AsyncMock(return_value=nb)
     client.notebooks.delete = AsyncMock()
+    client.sources.add_file = AsyncMock()
     client.sources.add_url = AsyncMock()
     client.artifacts.generate_audio = AsyncMock(return_value=audio_status)
     client.artifacts.wait_for_completion = AsyncMock()
@@ -73,6 +75,39 @@ async def test_sources_added_for_each_url(episodes_dir):
     assert added == _URLS
     for call in client.sources.add_url.await_args_list:
         assert call.kwargs.get("wait") is True
+
+
+async def test_markdown_source_is_uploaded_as_file(episodes_dir, tmp_path, monkeypatch):
+    pinned_files = tmp_path / "pinned_files"
+    pinned_files.mkdir()
+    markdown = pinned_files / "local-research.md"
+    markdown.write_text("# Local research")
+    monkeypatch.setenv("PINNED_FILES_DIR", str(pinned_files))
+    client, nb = _make_client()
+
+    with _patch_client(client):
+        _, consumed = await generate_episode(
+            "batch_a", "Streaming", ["markdown://local-research"], _TOPIC
+        )
+
+    client.sources.add_file.assert_awaited_once_with(
+        nb.id,
+        markdown,
+        mime_type="text/markdown",
+        wait=True,
+    )
+    client.sources.add_url.assert_not_awaited()
+    assert consumed == ["markdown://local-research"]
+
+
+@pytest.mark.parametrize(
+    "source_ref",
+    ["markdown://../../etc/passwd", "markdown://bad/path", "markdown://UPPER"],
+)
+def test_markdown_source_rejects_invalid_internal_reference(tmp_path, monkeypatch, source_ref):
+    monkeypatch.setenv("PINNED_FILES_DIR", str(tmp_path))
+    with pytest.raises(ValueError, match="Invalid pinned Markdown reference"):
+        _markdown_path(source_ref)
 
 
 async def test_audio_requested_with_correct_focus(episodes_dir):

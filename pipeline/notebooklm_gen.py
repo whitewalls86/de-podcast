@@ -2,9 +2,12 @@ import asyncio
 import json
 import logging
 import os
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
+
+from pipeline.pinned import MARKDOWN_SCHEME
 
 try:
     from notebooklm import NotebookLMClient
@@ -62,6 +65,42 @@ def _episodes_dir() -> Path:
     return Path(os.environ.get("EPISODES_DIR", "/app/episodes"))
 
 
+def _pinned_files_dir() -> Path:
+    return Path(os.environ.get("PINNED_FILES_DIR", "data/pinned_files"))
+
+
+def _markdown_path(source_ref: str) -> Path:
+    parsed = urlparse(source_ref)
+    source_id = parsed.netloc
+    if (
+        parsed.scheme != MARKDOWN_SCHEME
+        or parsed.path not in {"", "/"}
+        or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", source_id)
+    ):
+        raise ValueError(f"Invalid pinned Markdown reference: {source_ref!r}")
+
+    root = _pinned_files_dir().resolve()
+    source_path = (root / f"{source_id}.md").resolve()
+    if not source_path.is_relative_to(root):
+        raise ValueError(f"Pinned Markdown reference escapes its storage directory: {source_ref!r}")
+    if not source_path.is_file():
+        raise FileNotFoundError(f"Pinned Markdown file not found: {source_path}")
+    return source_path
+
+
+async def _add_notebook_source(client, notebook_id: str, source_ref: str) -> None:
+    if urlparse(source_ref).scheme == MARKDOWN_SCHEME:
+        source_path = _markdown_path(source_ref)
+        await client.sources.add_file(
+            notebook_id,
+            source_path,
+            mime_type="text/markdown",
+            wait=True,
+        )
+        return
+    await client.sources.add_url(notebook_id, source_ref, wait=True)
+
+
 async def _generate_once(
     title: str,
     urls: list[str],
@@ -78,13 +117,14 @@ async def _generate_once(
             transient_failures: list[str] = []
             for url in urls:
                 try:
-                    await client.sources.add_url(nb.id, url, wait=True)
+                    await _add_notebook_source(client, nb.id, url)
                     consumed.append(url)
                 except Exception as url_exc:  # noqa: BLE001
                     logger.warning("Skipping unaddable source %s: %s", url, url_exc)
                     if getattr(url_exc, "rpc_code", None) == 9:
                         deterministic_failures.append(url)
-                        _record_blocked_domain(url, blocked_domains_path)
+                        if urlparse(url).scheme in {"http", "https"}:
+                            _record_blocked_domain(url, blocked_domains_path)
                     else:
                         transient_failures.append(url)
             if not consumed:
