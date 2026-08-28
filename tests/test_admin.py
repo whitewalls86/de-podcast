@@ -286,7 +286,8 @@ def test_feedback_page_with_entries_shows_counts_and_tags(admin_paths):
 def test_sources_page_shows_pinned_section(client):
     r = client.get("/admin/sources")
     assert r.status_code == 200
-    assert "Pinned URLs" in r.text
+    assert "Pinned Sources" in r.text
+    assert "Pin a Markdown file" in r.text
 
 
 def test_add_pinned_redirects_to_sources(client, admin_paths):
@@ -340,6 +341,46 @@ def test_duplicate_pinned_url_is_noop(client, admin_paths):
 
     entries = json.loads((admin_paths / "pinned.json").read_text())
     assert len(entries) == 1
+
+
+def test_add_pinned_markdown_redirects_and_appears_in_sources_page(client, admin_paths):
+    r = client.post(
+        "/admin/pinned/markdown",
+        data={"title": "Local Research"},
+        files={"file": ("research.md", b"# Local research\n", "text/markdown")},
+    )
+
+    assert r.status_code == 200
+    assert "Local Research" in r.text
+    assert "Markdown: research.md" in r.text
+    entries = json.loads((admin_paths / "pinned.json").read_text())
+    assert entries[0]["url"] == "markdown://local-research"
+    assert (admin_paths / "pinned_files" / "local-research.md").exists()
+
+
+def test_add_pinned_markdown_rejects_wrong_extension(client):
+    r = client.post(
+        "/admin/pinned/markdown",
+        data={"title": "Local Research"},
+        files={"file": ("research.txt", b"plain text", "text/plain")},
+    )
+
+    assert r.status_code == 422
+    assert ".md extension" in r.text
+
+
+def test_delete_pinned_markdown_removes_stored_file(client, admin_paths):
+    from pipeline.pinned import add_pinned_markdown
+
+    entry = add_pinned_markdown(
+        "research.md", "Local Research", b"# Research", path=admin_paths / "pinned.json"
+    )
+    stored = admin_paths / "pinned_files" / entry["filename"]
+
+    r = client.delete(f"/admin/pinned/{entry['id']}")
+
+    assert r.status_code == 204
+    assert not stored.exists()
 
 
 # --- episodes page ---

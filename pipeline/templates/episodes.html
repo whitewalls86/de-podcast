@@ -23,7 +23,11 @@
           <summary>{{ ep.sources | length }} source{{ "s" if ep.sources | length != 1 else "" }}</summary>
           <ul>
             {% for url in ep.sources %}
+            {% if url.startswith("http://") or url.startswith("https://") %}
             <li><a href="{{ url }}" target="_blank">{{ url }}</a></li>
+            {% else %}
+            <li>{{ url }}</li>
+            {% endif %}
             {% endfor %}
           </ul>
         </details>

@@ -66,6 +66,13 @@ You can also edit these fields live via the Admin UI at [http://localhost:8001/a
 
 > **Note:** `feed_title` here and `FEED_TITLE` in `.env` must be changed together. The feed service reads `FEED_TITLE` from the environment directly; it does not consume `topic.feed_title`. Changing only `topic.json` will leave the podcast app title stale.
 
+### Add a one-time source
+
+Open [http://localhost:8001/admin/sources](http://localhost:8001/admin/sources) to pin either
+an HTTPS URL or a local Markdown file for the next podcast run. Markdown uploads must be UTF-8
+`.md` files no larger than 5 MiB. They are stored in the persistent pipeline data volume and are
+removed after NotebookLM successfully consumes them or when you delete the pinned source.
+
 ### 3. Open Windows Firewall for port 8000
 
 The feed runs on port 8000. Allow inbound TCP from the Tailscale subnet:

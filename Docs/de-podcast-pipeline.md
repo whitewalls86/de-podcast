@@ -394,12 +394,13 @@ Served by the pipeline container on port 8001. Simple server-rendered HTML (Fast
 **Routes:**
 ```
 GET  /admin                → dashboard
-GET  /admin/sources        → source list + pinned URL management
+GET  /admin/sources        → source list + pinned URL/Markdown management
 POST /admin/sources        → add source
 DELETE /admin/sources/{id} → remove source
 PATCH /admin/sources/{id}  → toggle active/inactive
 POST /admin/pinned         → add pinned URL (bypasses discovery filter)
-DELETE /admin/pinned/{id}  → remove pinned URL
+POST /admin/pinned/markdown → upload pinned UTF-8 Markdown file (5 MiB max)
+DELETE /admin/pinned/{id}  → remove pinned URL or Markdown file
 GET  /admin/topic          → topic config editor
 POST /admin/topic          → save topic config
 DELETE /admin/seen-urls    → clear seen_urls.json (resets cross-run dedup)

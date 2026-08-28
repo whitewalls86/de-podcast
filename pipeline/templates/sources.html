@@ -49,32 +49,38 @@ function deleteSource(id) {
   fetch('/admin/sources/' + id, {method: 'DELETE'}).then(() => location.reload());
 }
 function deletePinned(id) {
-  if (!confirm('Remove this pinned URL?')) return;
+  if (!confirm('Remove this pinned source?')) return;
   fetch('/admin/pinned/' + id, {method: 'DELETE'}).then(() => location.reload());
 }
 </script>
 
 <hr>
-<h2>Pinned URLs</h2>
-<p>Pinned URLs are force-added to the next successful run, scored highly, and cleared once ingested.</p>
+<h2>Pinned Sources</h2>
+<p>Pinned URLs and Markdown files are force-added to the next successful run, scored highly, and cleared once ingested.</p>
 
 <table>
   <thead>
     <tr>
-      <th>Title</th><th>URL</th><th>Actions</th>
+      <th>Title</th><th>Source</th><th>Actions</th>
     </tr>
   </thead>
   <tbody>
     {% for p in pinned %}
     <tr>
       <td>{{ p.title }}</td>
-      <td><a href="{{ p.url }}" target="_blank">{{ p.url }}</a></td>
+      <td>
+        {% if p.source_type == "markdown" %}
+        Markdown: {{ p.original_filename }}
+        {% else %}
+        <a href="{{ p.url }}" target="_blank">{{ p.url }}</a>
+        {% endif %}
+      </td>
       <td>
         <button onclick="deletePinned('{{ p.id }}')">Delete</button>
       </td>
     </tr>
     {% else %}
-    <tr><td colspan="3">No pinned URLs.</td></tr>
+    <tr><td colspan="3">No pinned sources.</td></tr>
     {% endfor %}
   </tbody>
 </table>
@@ -84,5 +90,12 @@ function deletePinned(id) {
   <label>URL: <input name="url" type="url" required></label>
   <label>Title: <input name="title" required></label>
   <button type="submit">Pin</button>
+</form>
+
+<h3>Pin a Markdown file</h3>
+<form method="post" action="/admin/pinned/markdown" enctype="multipart/form-data">
+  <label>File: <input name="file" type="file" accept=".md,text/markdown" required></label>
+  <label>Title: <input name="title" required></label>
+  <button type="submit">Upload and pin</button>
 </form>
 {% endblock %}

@@ -4,13 +4,19 @@ from collections import Counter
 from pathlib import Path
 
 import httpx
-from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from pipeline.auth import get_auth_status
 from pipeline.feedback import load_feedback
-from pipeline.pinned import add_pinned, load_pinned, remove_pinned
+from pipeline.pinned import (
+    MAX_MARKDOWN_BYTES,
+    add_pinned,
+    add_pinned_markdown,
+    load_pinned,
+    remove_pinned,
+)
 from pipeline.sources import add_source, list_sources, remove_source, toggle_source
 from pipeline.topic import load_topic, save_topic
 
@@ -84,6 +90,27 @@ async def add_pinned_route(
         add_pinned(url, title, path=request.app.state.pinned_path)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    return RedirectResponse(url="/admin/sources", status_code=303)
+
+
+@router.post("/pinned/markdown")
+async def add_pinned_markdown_route(
+    request: Request,
+    title: str = Form(...),
+    file: UploadFile = File(...),
+):
+    try:
+        content = await file.read(MAX_MARKDOWN_BYTES + 1)
+        add_pinned_markdown(
+            file.filename or "",
+            title,
+            content,
+            path=request.app.state.pinned_path,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    finally:
+        await file.close()
     return RedirectResponse(url="/admin/sources", status_code=303)
 
 
