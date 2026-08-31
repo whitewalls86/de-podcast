@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 
+from pipeline.blocked import DEFAULT_BLOCKED, is_blocked, load_blocked_domains
 from pipeline.clustering import cluster
 from pipeline.discovery import discover
 from pipeline.feedback import DEFAULT_FEEDBACK
@@ -127,6 +128,7 @@ async def run_pipeline(
     feedback_path: Path = DEFAULT_FEEDBACK,
     topic_path: Path = Path("topic.json"),
     pinned_path: Path = _DEFAULT_PINNED,
+    blocked_domains_path: Path = DEFAULT_BLOCKED,
     generate_fn: GenerateFn | None = None,
 ) -> dict[str, Any]:
     if generate_fn is None:
@@ -138,6 +140,15 @@ async def run_pipeline(
     seen_urls = _load_seen(seen_path)
 
     raw_pinned = load_pinned(pinned_path)
+    # Pinned URLs bypass discovery, so its blocked-domain filter never sees them;
+    # skip the ones NotebookLM has already refused rather than retry them daily.
+    blocked = load_blocked_domains(blocked_domains_path)
+    for entry in raw_pinned:
+        if entry.get("source_type") != "markdown" and is_blocked(entry["url"], blocked):
+            logger.warning(
+                "Skipping pinned %s: domain is on the blocked list (pin it as Markdown instead)",
+                entry["url"],
+            )
     pinned_articles = [
         {
             "url": e["url"],
@@ -150,6 +161,7 @@ async def run_pipeline(
             "reason": "Pinned by user",
         }
         for e in raw_pinned
+        if e.get("source_type") == "markdown" or not is_blocked(e["url"], blocked)
     ]
     pinned_urls = {a["url"] for a in pinned_articles}
 

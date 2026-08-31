@@ -442,3 +442,54 @@ def test_episodes_page_normalizes_missing_null_nonlist_sources(client, monkeypat
 
     assert r.status_code == 200
     assert "none" in r.text.lower()
+
+
+# --- pin article text fetched from a URL ---
+
+
+def _article_html(paragraphs: int = 90) -> str:
+    body = "".join(f"<p>Real article prose, sentence {n}.</p>" for n in range(paragraphs))
+    return f"<html><head><title>Standing on S3 | Blog</title></head><body>{body}</body></html>"
+
+
+def test_pin_from_url_fetches_converts_and_pins(client, admin_paths):
+    with patch(
+        "pipeline.admin.router.fetch_article_markdown",
+        new=AsyncMock(return_value=("Standing on S3", "# Standing on S3\n\nSource: x\n\nbody")),
+    ):
+        r = client.post("/admin/pinned/from-url", data={"url": "https://blocked.example/post"})
+
+    assert r.status_code == 200
+    entries = json.loads((admin_paths / "pinned.json").read_text())
+    assert entries[0]["url"] == "markdown://standing-on-s3"
+    assert entries[0]["source_type"] == "markdown"
+    stored = admin_paths / "pinned_files" / "standing-on-s3.md"
+    assert "Standing on S3" in stored.read_text(encoding="utf-8")
+
+
+def test_pin_from_url_reports_unextractable_page(client):
+    from pipeline.article_fetch import ArticleExtractionError
+
+    with patch(
+        "pipeline.admin.router.fetch_article_markdown",
+        new=AsyncMock(
+            side_effect=ArticleExtractionError("Only 12 characters of article text extracted")
+        ),
+    ):
+        r = client.post("/admin/pinned/from-url", data={"url": "https://spa.example/post"})
+
+    assert r.status_code == 422
+    assert "characters of article text" in r.text
+
+
+def test_pin_from_url_reports_fetch_failure(client):
+    import httpx
+
+    with patch(
+        "pipeline.admin.router.fetch_article_markdown",
+        new=AsyncMock(side_effect=httpx.ConnectError("connection refused")),
+    ):
+        r = client.post("/admin/pinned/from-url", data={"url": "https://down.example/post"})
+
+    assert r.status_code == 502
+    assert "Could not fetch" in r.text

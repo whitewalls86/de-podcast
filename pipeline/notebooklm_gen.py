@@ -1,12 +1,14 @@
 import asyncio
-import json
 import logging
 import os
 import re
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
+from pipeline.article_fetch import fetch_article_markdown
+from pipeline.blocked import DEFAULT_BLOCKED, record_blocked_domain
 from pipeline.pinned import MARKDOWN_SCHEME
 
 try:
@@ -23,42 +25,26 @@ logger = logging.getLogger(__name__)
 
 _TIMEOUT_S = 15 * 60
 _MAX_ATTEMPTS = 2
-_DEFAULT_BLOCKED = Path("data/blocked_domains.json")
+_DEFAULT_BLOCKED = DEFAULT_BLOCKED
+_REJECTED_CODE = 9  # gRPC FAILED_PRECONDITION: NotebookLM will not fetch this URL
 
 
 class NoSourcesAddedError(RuntimeError):
     pass
 
 
-def _normalized_domain(url: str) -> str | None:
-    hostname = urlparse(url).hostname
-    if not hostname:
-        return None
-    domain = hostname.lower()
-    if domain.startswith("www."):
-        domain = domain[4:]
-    return domain or None
+def _rpc_code(exc: Exception) -> int | None:
+    """Dig the gRPC status code out of a source-add failure.
 
-
-def _record_blocked_domain(url: str, path: Path) -> None:
-    try:
-        domain = _normalized_domain(url)
-        if not domain:
-            return
-        if path.exists():
-            try:
-                existing: list[str] = json.loads(path.read_text())
-            except (json.JSONDecodeError, ValueError):
-                logger.warning("blocked_domains.json is malformed; skipping domain recording")
-                return
-        else:
-            existing = []
-        if domain not in existing:
-            existing.append(domain)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(existing))
-    except Exception:  # noqa: BLE001
-        pass
+    The library raises SourceAddError, which carries the underlying RPCError on
+    `.cause`; the code itself lives on that inner exception as `.code`. Reading
+    `.rpc_code` off the outer exception silently never matches.
+    """
+    for candidate in (exc, getattr(exc, "cause", None), exc.__cause__):
+        code = getattr(candidate, "code", None)
+        if isinstance(code, int):
+            return code
+    return None
 
 
 def _episodes_dir() -> Path:
@@ -101,6 +87,23 @@ async def _add_notebook_source(client, notebook_id: str, source_ref: str) -> Non
     await client.sources.add_url(notebook_id, source_ref, wait=True)
 
 
+async def _add_url_as_markdown(client, notebook_id: str, url: str) -> None:
+    """Hand NotebookLM the article text for a URL it refused to fetch itself."""
+    _title, document = await fetch_article_markdown(url)
+    with tempfile.NamedTemporaryFile("w", suffix=".md", encoding="utf-8", delete=False) as handle:
+        handle.write(document)
+        tmp_path = Path(handle.name)
+    try:
+        await client.sources.add_file(
+            notebook_id,
+            tmp_path,
+            mime_type="text/markdown",
+            wait=True,
+        )
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
 async def _generate_once(
     title: str,
     urls: list[str],
@@ -120,13 +123,23 @@ async def _generate_once(
                     await _add_notebook_source(client, nb.id, url)
                     consumed.append(url)
                 except Exception as url_exc:  # noqa: BLE001
-                    logger.warning("Skipping unaddable source %s: %s", url, url_exc)
-                    if getattr(url_exc, "rpc_code", None) == 9:
-                        deterministic_failures.append(url)
-                        if urlparse(url).scheme in {"http", "https"}:
-                            _record_blocked_domain(url, blocked_domains_path)
-                    else:
+                    is_web_url = urlparse(url).scheme in {"http", "https"}
+                    if _rpc_code(url_exc) != _REJECTED_CODE:
+                        logger.warning("Skipping unaddable source %s: %s", url, url_exc)
                         transient_failures.append(url)
+                        continue
+                    # NotebookLM refused to fetch it; offer the article text instead.
+                    if is_web_url:
+                        try:
+                            await _add_url_as_markdown(client, nb.id, url)
+                            logger.info("Added %s as extracted Markdown after refusal", url)
+                            consumed.append(url)
+                            continue
+                        except Exception as fallback_exc:  # noqa: BLE001
+                            logger.warning("Markdown fallback failed for %s: %s", url, fallback_exc)
+                        record_blocked_domain(url, blocked_domains_path)
+                    logger.warning("Skipping unaddable source %s: %s", url, url_exc)
+                    deterministic_failures.append(url)
             if not consumed:
                 if deterministic_failures and not transient_failures:
                     raise NoSourcesAddedError(

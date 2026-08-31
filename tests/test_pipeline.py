@@ -496,3 +496,88 @@ async def test_pinned_cleared_when_consumed(tmp_path):
     # If pin_url was consumed (in seen), it must not remain pinned
     if pin_url in seen_written:
         assert pin_url not in pinned_urls_remaining
+
+
+# --- blocked-domain filtering of pinned sources ---
+
+
+async def _cluster_urls_for(tmp_path, pinned_entries, blocked_domains):
+    sources = tmp_path / "sources.json"
+    sources.write_text("[]")
+    seen = tmp_path / "seen_urls.json"
+    pinned_file = tmp_path / "pinned.json"
+    pinned_file.write_text(json.dumps(pinned_entries))
+    blocked_file = tmp_path / "blocked_domains.json"
+    blocked_file.write_text(json.dumps(blocked_domains))
+
+    captured: list[str] = []
+
+    async def capturing_cluster(articles, **kwargs):
+        captured.extend(a["url"] for a in articles)
+        return _CLUSTERS
+
+    with _patch_context(
+        patch("pipeline.pipeline.discover", new=AsyncMock(return_value=_ARTICLES)),
+        patch("pipeline.pipeline.rank", new=AsyncMock(return_value=_RANKED)),
+        patch("pipeline.pipeline.cluster", new=capturing_cluster),
+    ):
+        await run_pipeline(
+            sources_path=sources,
+            seen_path=seen,
+            pinned_path=pinned_file,
+            blocked_domains_path=blocked_file,
+            generate_fn=_fake_generate,
+        )
+    return captured
+
+
+async def test_pinned_url_on_blocked_domain_is_skipped(tmp_path):
+    captured = await _cluster_urls_for(
+        tmp_path,
+        [{"id": "b", "url": "https://medium.com/post", "title": "Blocked", "source_type": "url"}],
+        ["medium.com"],
+    )
+    assert "https://medium.com/post" not in captured
+
+
+async def test_pinned_url_on_blocked_subdomain_is_skipped(tmp_path):
+    captured = await _cluster_urls_for(
+        tmp_path,
+        [
+            {
+                "id": "b",
+                "url": "https://netflixtechblog.medium.com/post",
+                "title": "Blocked",
+                "source_type": "url",
+            }
+        ],
+        ["medium.com"],
+    )
+    assert "https://netflixtechblog.medium.com/post" not in captured
+
+
+async def test_pinned_url_on_clean_domain_still_included(tmp_path):
+    captured = await _cluster_urls_for(
+        tmp_path,
+        [{"id": "k", "url": "https://example.org/post", "title": "Fine", "source_type": "url"}],
+        ["medium.com"],
+    )
+    assert "https://example.org/post" in captured
+
+
+async def test_pinned_markdown_never_filtered_by_blocked_domains(tmp_path):
+    # A Markdown pin carries no fetchable domain, so the blocked list must not touch it.
+    captured = await _cluster_urls_for(
+        tmp_path,
+        [
+            {
+                "id": "m",
+                "url": "markdown://saved-article",
+                "title": "Saved",
+                "source_type": "markdown",
+                "filename": "saved-article.md",
+            }
+        ],
+        ["medium.com"],
+    )
+    assert "markdown://saved-article" in captured

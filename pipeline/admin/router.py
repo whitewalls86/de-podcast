@@ -8,7 +8,9 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from pipeline.article_fetch import ArticleExtractionError, fetch_article_markdown
 from pipeline.auth import get_auth_status
+from pipeline.blocked import normalized_domain
 from pipeline.feedback import load_feedback
 from pipeline.pinned import (
     MAX_MARKDOWN_BYTES,
@@ -111,6 +113,36 @@ async def add_pinned_markdown_route(
         raise HTTPException(status_code=422, detail=str(exc))
     finally:
         await file.close()
+    return RedirectResponse(url="/admin/sources", status_code=303)
+
+
+@router.post("/pinned/from-url")
+async def add_pinned_from_url_route(
+    request: Request,
+    url: str = Form(...),
+    title: str = Form(""),
+):
+    """Fetch an article, convert it to Markdown, and pin the result.
+
+    For sources NotebookLM refuses to fetch itself (robots.txt disallows its
+    crawler), so the text has to be handed over as a file.
+    """
+    try:
+        resolved_title, document = await fetch_article_markdown(url, title=title.strip() or None)
+    except ArticleExtractionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Could not fetch {url}: {exc}")
+
+    try:
+        add_pinned_markdown(
+            f"{normalized_domain(url) or 'article'}.md",
+            resolved_title,
+            document.encode("utf-8"),
+            path=request.app.state.pinned_path,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
     return RedirectResponse(url="/admin/sources", status_code=303)
 
 
