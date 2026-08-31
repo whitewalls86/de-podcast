@@ -5,10 +5,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from pipeline.article_fetch import ArticleExtractionError
 from pipeline.notebooklm_gen import (
     ArtifactInProgressTimeoutError,
     NoSourcesAddedError,
     _markdown_path,
+    _rpc_code,
     generate_episode,
 )
 
@@ -202,9 +204,29 @@ async def test_returned_path_includes_batch_key_and_date(episodes_dir):
 
 
 def _rpc9_exc() -> Exception:
-    exc = Exception("content rejected by NotebookLM")
-    exc.rpc_code = 9  # type: ignore[attr-defined]
+    """Mirror the library's real shape: SourceAddError carrying RPCError on `.cause`.
+
+    The code lives on the *inner* exception as `.code`; nothing anywhere sets
+    `.rpc_code`, which is what the classification check used to look for.
+    """
+    inner = Exception("RPC ADD_SOURCE failed")
+    inner.code = 9  # type: ignore[attr-defined]
+    exc = Exception("Failed to add source")
+    exc.cause = inner  # type: ignore[attr-defined]
     return exc
+
+
+@pytest.fixture(autouse=True)
+def failing_markdown_fallback():
+    """Make the URL->Markdown fallback fail unless a test opts into it.
+
+    Also stops any test from making a real HTTP request through the fallback.
+    """
+    with patch(
+        "pipeline.notebooklm_gen.fetch_article_markdown",
+        new=AsyncMock(side_effect=ArticleExtractionError("no article text")),
+    ) as mock:
+        yield mock
 
 
 async def test_all_rpc9_raises_no_sources_no_retry(episodes_dir, tmp_path):
@@ -291,3 +313,118 @@ async def test_partial_rpc9_failure_records_domain_but_succeeds(episodes_dir, tm
     assert consumed == ["http://example.com/good"]
     domains = json.loads(blocked_path.read_text())
     assert "medium.com" in domains
+
+
+# --- rpc code extraction ---
+
+
+def test_rpc_code_read_from_wrapped_cause():
+    assert _rpc_code(_rpc9_exc()) == 9
+
+
+def test_rpc_code_read_from_exception_itself():
+    exc = Exception("direct")
+    exc.code = 9  # type: ignore[attr-defined]
+    assert _rpc_code(exc) == 9
+
+
+def test_rpc_code_read_from_chained_cause():
+    inner = Exception("inner")
+    inner.code = 9  # type: ignore[attr-defined]
+    exc = Exception("outer")
+    exc.__cause__ = inner
+    assert _rpc_code(exc) == 9
+
+
+def test_rpc_code_absent_returns_none():
+    assert _rpc_code(RuntimeError("network error")) is None
+
+
+def test_rpc_code_ignores_non_integer_code():
+    exc = Exception("weird")
+    exc.code = "FAILED_PRECONDITION"  # type: ignore[attr-defined]
+    assert _rpc_code(exc) is None
+
+
+# --- URL -> Markdown fallback on deterministic rejection ---
+
+
+async def test_rpc9_falls_back_to_extracted_markdown(episodes_dir, tmp_path):
+    client, nb = _make_client()
+    client.sources.add_url = AsyncMock(side_effect=_rpc9_exc())
+    blocked_path = tmp_path / "blocked_domains.json"
+
+    with _patch_client(client):
+        with patch(
+            "pipeline.notebooklm_gen.fetch_article_markdown",
+            new=AsyncMock(return_value=("Standing on S3", "# Standing on S3\n\nbody text")),
+        ):
+            _mp3, consumed = await generate_episode(
+                "batch_a",
+                "Streaming",
+                ["http://blocked.example/a"],
+                _TOPIC,
+                blocked_domains_path=blocked_path,
+            )
+
+    assert consumed == ["http://blocked.example/a"]
+    client.sources.add_file.assert_awaited_once()
+    assert client.sources.add_file.await_args.kwargs["mime_type"] == "text/markdown"
+    # a working fallback means the domain is not a dead end
+    assert not blocked_path.exists()
+
+
+async def test_fallback_temp_file_is_cleaned_up(episodes_dir, tmp_path):
+    client, _ = _make_client()
+    client.sources.add_url = AsyncMock(side_effect=_rpc9_exc())
+
+    with _patch_client(client):
+        with patch(
+            "pipeline.notebooklm_gen.fetch_article_markdown",
+            new=AsyncMock(return_value=("T", "# T\n\nbody")),
+        ):
+            await generate_episode(
+                "batch_a",
+                "Streaming",
+                ["http://blocked.example/a"],
+                _TOPIC,
+                blocked_domains_path=tmp_path / "blocked.json",
+            )
+
+    uploaded = client.sources.add_file.await_args.args[1]
+    assert not uploaded.exists()
+
+
+async def test_blocked_recorded_only_when_fallback_also_fails(episodes_dir, tmp_path):
+    client, _ = _make_client()
+    client.sources.add_url = AsyncMock(side_effect=_rpc9_exc())
+    blocked_path = tmp_path / "blocked_domains.json"
+
+    # autouse fixture makes the fallback raise ArticleExtractionError
+    with _patch_client(client):
+        with pytest.raises(NoSourcesAddedError):
+            await generate_episode(
+                "batch_a",
+                "Streaming",
+                ["http://blocked.example/a"],
+                _TOPIC,
+                blocked_domains_path=blocked_path,
+            )
+
+    assert "blocked.example" in json.loads(blocked_path.read_text())
+
+
+async def test_markdown_pin_never_attempts_url_fallback(episodes_dir, tmp_path, monkeypatch):
+    pinned_files = tmp_path / "pinned_files"
+    pinned_files.mkdir()
+    (pinned_files / "local.md").write_text("# Local")
+    monkeypatch.setenv("PINNED_FILES_DIR", str(pinned_files))
+    client, _ = _make_client()
+
+    with (
+        _patch_client(client) as _mock,
+        patch("pipeline.notebooklm_gen.fetch_article_markdown", new=AsyncMock()) as fallback,
+    ):
+        await generate_episode("batch_a", "Streaming", ["markdown://local"], _TOPIC)
+
+    fallback.assert_not_awaited()

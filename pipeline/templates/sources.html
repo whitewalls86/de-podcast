@@ -92,6 +92,15 @@ function deletePinned(id) {
   <button type="submit">Pin</button>
 </form>
 
+<h3>Pin article text from a URL</h3>
+<p>Fetches the page, extracts the article text, and pins it as Markdown. Use this for
+sites NotebookLM refuses to fetch itself. Title is optional &mdash; taken from the page if blank.</p>
+<form method="post" action="/admin/pinned/from-url">
+  <label>URL: <input name="url" type="url" required></label>
+  <label>Title: <input name="title"></label>
+  <button type="submit">Fetch and pin</button>
+</form>
+
 <h3>Pin a Markdown file</h3>
 <form method="post" action="/admin/pinned/markdown" enctype="multipart/form-data">
   <label>File: <input name="file" type="file" accept=".md,text/markdown" required></label>
